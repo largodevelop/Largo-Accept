@@ -1,33 +1,26 @@
 "use strict";
 
-const { desktopCapturer, screen, nativeImage, app } = require("electron");
-const fs = require("fs");
-const path = require("path");
 const win32 = require("./win32");
 const { findAcceptButton } = require("./detector");
 
-const TICK_MS = 500; // ready-check живёт ~30 с; захват экрана недёшев, чаще не нужно
-const FRAME_WIDTH = 960; // ширина кадра окна Dota для анализа
-const CONFIRM_FRAMES = 2; // кнопка должна продержаться столько кадров подряд
-const GONE_FRAMES = 3; // столько кадров без кнопки = ready-check закончился
-const RETRY_MS = 1300; // пауза между повторными кликами
-const MAX_CLICKS = 4; // клики за одно появление кнопки
-const DEBUG = process.env.LARGO_DEBUG === "1";
+const LOOK_MS = 400; // окно матча висит десятки секунд, чаще смотреть незачем
+const FAST_MS = 200; // кнопка замечена: проверяем быстрее
+const CONFIRM = 2; // столько кадров подряд должна быть кнопка
+const AFTER_KEY_MS = 700; // игра прячет кнопку за 0,3 с
+const GONE = 2; // столько кадров без кнопки: окно закрылось
+const KEYS = ["enter", "space"]; // в окне матча фокус стоит на «Принять», срабатывают обе
+const MAX_TRIES = 10;
+const ACCEPTED_MS = 8000; // сколько показывать «Матч принят»
 
 /**
- * Автопринятие: ищет зелёную кнопку на экране с Dota и кликает по ней.
- * onStatus(status) получает: "idle" | "no-dota" | "minimized" | "watching" | "accepting" | "accepted"
+ * Автопринятие: ждёт окно «Игра найдена» и нажимает Enter, а если кнопка осталась — пробел.
+ * Клавиши уходят, только когда кнопка видна и Dota на переднем плане.
+ * onStatus: "idle" | "no-dota" | "minimized" | "watching" | "accepting" | "accepted" | "failed"
  */
-function createAcceptWorker({ onStatus = () => {} } = {}) {
-  let timer = null;
-  let busy = false;
+function createAcceptWorker({ onStatus = () => {}, log = () => {}, api = win32 } = {}) {
+  let run = 0; // номер запуска: старый цикл сам заканчивается, когда номер сменился
   let status = "idle";
-
-  let streak = 0;
-  let lastCand = null;
-  let goneStreak = 0;
-  let clicks = 0;
-  let lastClickAt = 0;
+  let source = "screen";
 
   function setStatus(next) {
     if (next === status) return;
@@ -35,146 +28,87 @@ function createAcceptWorker({ onStatus = () => {} } = {}) {
     onStatus(next);
   }
 
-  function resetEpisode() {
-    streak = 0;
-    lastCand = null;
-    clicks = 0;
-  }
-
-  /** Кадр клиентской области окна: { data(BGRA), width, height, rect } либо null. */
-  async function captureWindow(rect) {
-    const cx = rect.x + rect.width / 2;
-    const cy = rect.y + rect.height / 2;
-    const display = screen.getDisplayNearestPoint(screen.screenToDipPoint({ x: cx, y: cy }));
-    const origin = screen.dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y });
-    const dispW = Math.round(display.bounds.width * display.scaleFactor);
-    const dispH = Math.round(display.bounds.height * display.scaleFactor);
-
-    const scale = Math.min(1, FRAME_WIDTH / rect.width);
-    const sources = await desktopCapturer.getSources({
-      types: ["screen"],
-      thumbnailSize: { width: Math.round(dispW * scale), height: Math.round(dispH * scale) },
-    });
-    const src = sources.find((s) => s.display_id === String(display.id)) || sources[0];
-    if (!src || src.thumbnail.isEmpty()) return null;
-
-    const { width: tw, height: th } = src.thumbnail.getSize();
-    const bmp = src.thumbnail.toBitmap();
-
-    const sx = tw / dispW;
-    const sy = th / dispH;
-    const left = Math.max(0, Math.round((rect.x - origin.x) * sx));
-    const top = Math.max(0, Math.round((rect.y - origin.y) * sy));
-    const right = Math.min(tw, Math.round((rect.x + rect.width - origin.x) * sx));
-    const bottom = Math.min(th, Math.round((rect.y + rect.height - origin.y) * sy));
-    const w = right - left;
-    const h = bottom - top;
-    if (w < 64 || h < 64) return null;
-
-    const data = new Uint8Array(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      const from = ((top + y) * tw + left) * 4;
-      data.set(bmp.subarray(from, from + w * 4), y * w * 4);
+  /** "none" — нет окна, "min" — свёрнуто, null — кнопки нет, иначе найденная кнопка */
+  function look() {
+    const hwnd = api.findDotaWindow();
+    if (!hwnd) return { state: "none" };
+    const rect = api.getClientRectOnScreen(hwnd);
+    if (!rect) return { state: "min" };
+    // Dota закрыта другим окном: снимаем её саму, а не то, что сверху
+    const front = api.isForeground(hwnd);
+    let from = front ? source : "window";
+    let frame = api.captureStrip(hwnd, rect, from);
+    if (front && (!frame || api.isBlank(frame))) {
+      from = from === "screen" ? "window" : "screen";
+      frame = api.captureStrip(hwnd, rect, from);
+      if (frame && !api.isBlank(frame)) source = from;
     }
-    return { data, width: w, height: h };
+    return { state: "ok", hwnd, button: frame ? findAcceptButton(frame) : null };
   }
 
-  function saveDebug(frame, cand) {
-    try {
-      const dir = path.join(app.getPath("userData"), "debug");
-      fs.mkdirSync(dir, { recursive: true });
-      const data = Buffer.from(frame.data);
-      const put = (x, y) => {
-        const i = (y * frame.width + x) * 4;
-        data[i] = 0; data[i + 1] = 0; data[i + 2] = 255; data[i + 3] = 255;
-      };
-      for (let x = cand.x; x < cand.x + cand.width; x++) { put(x, cand.y); put(x, cand.y + cand.height - 1); }
-      for (let y = cand.y; y < cand.y + cand.height; y++) { put(cand.x, y); put(cand.x + cand.width - 1, y); }
-      const png = nativeImage.createFromBitmap(data, { width: frame.width, height: frame.height }).toPNG();
-      fs.writeFileSync(path.join(dir, `accept-${Date.now()}.png`), png);
-    } catch (_) {
-      /* debug only */
-    }
-  }
-
-  async function accept(hwnd, rect, frame, cand) {
-    // Не кликаем «вслепую» в чужое окно: Dota должна быть на переднем плане
-    if (!win32.isForeground(hwnd)) {
-      const ok = await win32.bringToForeground(hwnd);
-      if (!ok) return;
-      return; // позиция могла сместиться — перехватим на следующем кадре
-    }
-    const px = rect.x + (cand.cx / frame.width) * rect.width;
-    const py = rect.y + (cand.cy / frame.height) * rect.height;
-    if (DEBUG) saveDebug(frame, cand);
-    await win32.clickAt(px, py);
-    clicks++;
-    lastClickAt = Date.now();
-  }
-
-  async function tick() {
-    if (busy) return;
-    busy = true;
-    try {
-      const hwnd = win32.findDotaWindow();
-      if (!hwnd) {
-        resetEpisode();
-        return setStatus("no-dota");
-      }
-      const rect = win32.getClientRectOnScreen(hwnd);
-      if (!rect) {
-        resetEpisode();
-        return setStatus("minimized");
-      }
-      const frame = await captureWindow(rect);
-      if (!frame) return;
-
-      const cand = findAcceptButton(frame);
-
-      if (!cand) {
-        goneStreak++;
-        if (goneStreak >= GONE_FRAMES) {
-          if (clicks > 0) setStatus("accepted");
-          else setStatus("watching");
-          resetEpisode();
+  async function loop(id) {
+    const alive = () => id === run;
+    let seen = 0, gone = 0, tries = 0, acceptedAt = 0;
+    while (alive()) {
+      let wait = LOOK_MS;
+      try {
+        const now = look();
+        if (now.state !== "ok") {
+          seen = gone = tries = 0;
+          setStatus(now.state === "none" ? "no-dota" : "minimized");
+        } else if (!now.button) {
+          seen = 0;
+          gone++;
+          if (gone < GONE) wait = FAST_MS;
+          else {
+            if (tries > 0) {
+              acceptedAt = Date.now();
+              log(`принято, нажатий: ${tries}`);
+              tries = 0;
+              setStatus("accepted");
+            } else if (Date.now() - acceptedAt > ACCEPTED_MS) setStatus("watching");
+          }
+        } else {
+          gone = 0;
+          seen++;
+          wait = FAST_MS;
+          if (seen >= CONFIRM && tries < MAX_TRIES) {
+            setStatus("accepting");
+            if (!api.isForeground(now.hwnd)) {
+              const ok = await api.bringToForeground(now.hwnd);
+              log(`Dota была не сверху, вывел вперёд: ${ok ? "да" : "нет"}`);
+            } else if (!api.modifiersDown()) {
+              const name = KEYS[tries % KEYS.length];
+              tries++;
+              log(`кнопка найдена (сходство ${now.button.score.toFixed(2)}), нажимаю ${name}`);
+              await api.pressKey(name);
+              wait = AFTER_KEY_MS;
+            }
+          } else if (tries >= MAX_TRIES) {
+            if (status !== "failed") log("кнопка не исчезла после всех нажатий");
+            setStatus("failed");
+            wait = LOOK_MS;
+          }
         }
-        return;
+      } catch (error) {
+        log(`ошибка: ${error && error.message}`);
+        wait = 1000;
       }
-      goneStreak = 0;
-
-      const same =
-        lastCand &&
-        Math.abs(cand.cx - lastCand.cx) < frame.width * 0.03 &&
-        Math.abs(cand.cy - lastCand.cy) < frame.height * 0.03;
-      streak = same ? streak + 1 : 1;
-      lastCand = cand;
-      if (streak < CONFIRM_FRAMES) return;
-      if (clicks >= MAX_CLICKS) return;
-      if (Date.now() - lastClickAt < RETRY_MS) return;
-
-      setStatus("accepting");
-      await accept(hwnd, rect, frame, cand);
-    } catch (err) {
-      console.error("[accept-worker]", err);
-    } finally {
-      busy = false;
+      await api.sleep(wait);
     }
   }
 
   return {
     start() {
-      if (timer) return;
-      goneStreak = 0;
-      resetEpisode();
+      if (status !== "idle") return;
       setStatus("watching");
-      timer = setInterval(tick, TICK_MS);
+      void loop(++run);
     },
     stop() {
-      if (timer) clearInterval(timer);
-      timer = null;
+      run++;
       setStatus("idle");
     },
-    isRunning: () => Boolean(timer),
+    isRunning: () => status !== "idle",
   };
 }
 

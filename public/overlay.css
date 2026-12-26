@@ -6,7 +6,7 @@ body {
   height: 100%;
   background: transparent;
   overflow: hidden;
-  font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  font-family: "Onest", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -15,29 +15,25 @@ body {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 6px;
-  border: 1px solid #27272a;
+  border-radius: 10px;
   background: rgba(15, 15, 15, 0.88);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
 }
 
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #3a3a3a;
+  background: #6b6b6b;
 }
 
 .label {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  color: #9a9aa2;
+  font-size: 12px;
+  font-weight: 600;
+  color: #bdbdbd;
 }
 
 body[data-on="1"] .dot {
-  background: #f0883e;
-  box-shadow: 0 0 0 3px rgba(240, 136, 62, 0.18);
+  background: #ff7d26;
 }
 
 body[data-on="1"] .label {

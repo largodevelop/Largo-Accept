@@ -4,9 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Largo Accept</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="largo-brand-mark.css" />
   <link rel="stylesheet" href="app.css" />
   <script defer src="client.js"></script>
@@ -15,7 +13,6 @@
   <header class="titlebar">
     <div class="titlebar-brand">
       <span class="largo-brand-mark titlebar-mark is-offline" id="brand-mark" aria-hidden="true"></span>
-      <span class="titlebar-name">Largo Accept</span>
     </div>
     <div class="update-line" id="update-line" hidden><i id="update-line-fill"></i></div>
     <div class="titlebar-controls">
@@ -32,14 +29,12 @@
   </header>
 
   <main class="panel" id="panel" data-on="0" data-status="idle">
-    <div class="action-row">
-      <button type="button" class="btn btn-solid" id="btn-toggle">Автопринятие</button>
-      <kbd class="hotkey" title="Горячая клавиша">F10</kbd>
-    </div>
-    <div class="status-row">
-      <span class="lamp" id="lamp" aria-hidden="true"></span>
-      <span class="status-label" id="status-label">// выключено</span>
-    </div>
+    <button type="button" class="surface" id="btn-toggle" role="switch" aria-checked="false" aria-label="Автопринятие">
+      <span class="ring" aria-hidden="true"></span>
+      <b class="status-label" id="status-label">Выключено</b>
+      <span class="switch" aria-hidden="true"><i></i></span>
+    </button>
+    <p class="keys"><kbd title="Включает и выключает, в игре тоже">F10</kbd></p>
   </main>
 </body>
 </html>

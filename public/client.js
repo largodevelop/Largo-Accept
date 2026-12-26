@@ -11,12 +11,13 @@ const els = {
 };
 
 const STATUS_TEXT = {
-  idle: "// выключено",
-  watching: "// ищу ready-check",
-  accepting: "// принимаю…",
-  accepted: "// матч принят",
-  "no-dota": "// dota не запущена",
-  minimized: "// dota свёрнута",
+  idle: "Выключено",
+  watching: "Жду матч",
+  accepting: "Принимаю",
+  accepted: "Матч принят",
+  "no-dota": "Dota не запущена",
+  minimized: "Dota свёрнута",
+  failed: "Примите сами",
 };
 
 let running = false;
@@ -31,7 +32,7 @@ function setUi(state) {
   els.brand?.classList.toggle("is-offline", !running);
   els.brand?.classList.toggle("is-online", running);
 
-  els.toggle.className = running ? "btn btn-outline" : "btn btn-solid";
+  els.toggle.setAttribute("aria-checked", String(running));
 }
 
 function setUpdate(state) {

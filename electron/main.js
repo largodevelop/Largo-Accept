@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain, globalShortcut, screen, Tray, Menu, nativeImage } = require("electron");
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, Tray, Menu, nativeImage, nativeTheme } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const win32 = require("./win32");
@@ -155,8 +155,20 @@ function stopAcceptWorker() {
   broadcastAcceptState();
 }
 
+// Короткий журнал принятия: %APPDATA%\\largo-accept\\accept.log, не больше ~200 КБ
+function acceptLog(text) {
+  try {
+    const file = path.join(app.getPath("userData"), "accept.log");
+    if (fs.existsSync(file) && fs.statSync(file).size > 200 * 1024) fs.renameSync(file, file + ".old");
+    fs.appendFileSync(file, `${new Date().toLocaleString("ru-RU")}  ${text}\n`);
+  } catch (_) {
+    /* журнал необязателен */
+  }
+}
+
 function startAcceptWorker() {
   if (!acceptWorker) acceptWorker = createAcceptWorker({
+      log: acceptLog,
       onStatus: (status) => {
         workerStatus = status;
         broadcastAcceptState();
@@ -269,13 +281,13 @@ function createOverlayWindow() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 280,
-    height: 164,
+    width: 320,
+    height: 186,
     resizable: false,
     maximizable: false,
     fullscreenable: false,
     frame: false,
-    backgroundColor: "#121212",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#171717" : "#ebebeb",
     show: false,
     title: "Largo Accept",
     icon: path.join(getPublicDir(), "icon.ico"),
